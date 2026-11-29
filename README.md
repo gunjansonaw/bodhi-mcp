@@ -29,7 +29,7 @@ It is designed to work alongside two existing servers:
 
 | Tool | Status | Answers |
 |---|---|---|
-| `bodhi_get_update` | in progress | One update: status, request, release, builds, link |
+| `bodhi_get_update` | in progress | One update in full: status, request, karma, gating, dates, builds (signed), bugs, comments, link |
 | `bodhi_list_updates` | planned | Updates for a package, release or status |
 | `bodhi_find_update_for_build` | planned | Which update contains a Koji build (NVR) |
 | `bodhi_get_test_results` | planned | Gating decision and required tests |
