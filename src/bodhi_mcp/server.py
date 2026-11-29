@@ -11,6 +11,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from bodhi_mcp.client import BodhiClient, BodhiError
+from bodhi_mcp.formatting import format_update
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True
@@ -50,26 +51,19 @@ def create_server(client: BodhiClient) -> MCPServer:
     async def bodhi_get_update(
         alias: Annotated[str, Field(description="Update alias, e.g. 'FEDORA-2026-1a2b3c4d5e'.")],
     ) -> str:
-        """Get one Bodhi update: status, pending request, release, builds (NVRs) and link."""
+        """Get one Bodhi update in full.
+
+        Returns status and pending request, karma against the stable and unstable
+        thresholds, gating result in plain English, dates (ISO 8601 UTC), builds with
+        their signed state, bugs, critical path groups, the newest comments and the
+        update link. Email addresses are never included.
+        """
         alias = validate_alias(alias)
         try:
             data = await client.get(f"/updates/{alias}")
         except BodhiError as exc:
             raise ToolError(f"{exc}. Check that the update alias exists.") from exc
-        update = data["update"]
-        builds = ", ".join(b["nvr"] for b in update.get("builds", []))
-        return "\n".join(
-            [
-                f"# {update.get('title', alias)}",
-                f"- alias: {update['alias']}",
-                f"- release: {update.get('release', {}).get('name')}",
-                f"- status: {update.get('status')} (request: {update.get('request')})",
-                f"- type: {update.get('type')}, critpath: {update.get('critpath')}",
-                f"- stable_karma: {update.get('stable_karma')}",
-                f"- builds: {builds}",
-                f"- url: {update.get('url')}",
-            ]
-        )
+        return format_update(data["update"])
 
     return mcp
 
