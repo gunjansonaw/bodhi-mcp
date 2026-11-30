@@ -18,6 +18,13 @@ All notable changes to this project are documented here. The format is based on
   marked), critical path groups, side tag, notes, the five newest human comments and the
   update link. Email addresses are never included; email-like text in notes, bug titles
   and comments is redacted.
+- `bodhi_get_update` answers "can it go stable?": a verdict with reasons based on karma
+  against the release minimum (critical path minimum for critpath updates), days in
+  testing against the mandatory period, autokarma and autotime (negative karma disables
+  autotime), the unstable threshold and gating. Rawhide-style releases are reported as
+  going stable automatically.
+- `bodhi_get_update` takes `response_format`: `markdown` (default) or `json`, a trimmed
+  dict with users by name only and email-like text redacted.
 
 ### Tests
 
