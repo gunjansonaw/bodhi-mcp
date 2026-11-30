@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -11,7 +12,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from bodhi_mcp.client import BodhiClient, BodhiError
-from bodhi_mcp.formatting import format_update
+from bodhi_mcp.formatting import format_update, update_to_dict
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True
@@ -50,19 +51,26 @@ def create_server(client: BodhiClient) -> MCPServer:
     @mcp.tool(annotations=READ_ONLY, structured_output=False)
     async def bodhi_get_update(
         alias: Annotated[str, Field(description="Update alias, e.g. 'FEDORA-2026-1a2b3c4d5e'.")],
+        response_format: Annotated[
+            Literal["markdown", "json"],
+            Field(description="'markdown' (default) for reading, 'json' for a trimmed dict."),
+        ] = "markdown",
     ) -> str:
-        """Get one Bodhi update in full.
+        """Get one Bodhi update in full, including whether it can go stable.
 
         Returns status and pending request, karma against the stable and unstable
-        thresholds, gating result in plain English, dates (ISO 8601 UTC), builds with
-        their signed state, bugs, critical path groups, the newest comments and the
-        update link. Email addresses are never included.
+        thresholds, gating result in plain English, a stable-readiness verdict with
+        reasons (karma or days in testing against the release rules, autopush, gating),
+        dates (ISO 8601 UTC), builds with their signed state, bugs, critical path groups,
+        the newest comments and the update link. Email addresses are never included.
         """
         alias = validate_alias(alias)
         try:
             data = await client.get(f"/updates/{alias}")
         except BodhiError as exc:
             raise ToolError(f"{exc}. Check that the update alias exists.") from exc
+        if response_format == "json":
+            return json.dumps(update_to_dict(data["update"]), indent=2)
         return format_update(data["update"])
 
     return mcp

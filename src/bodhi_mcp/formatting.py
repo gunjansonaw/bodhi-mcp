@@ -10,6 +10,8 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from bodhi_mcp.readiness import check_stable_readiness
+
 MAX_COMMENTS = 5
 MAX_COMMENT_CHARS = 300
 MAX_NOTES_CHARS = 1000
@@ -136,10 +138,11 @@ def _comment_lines(comments: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
-def format_update(update: dict[str, Any]) -> str:
+def format_update(update: dict[str, Any], now: datetime | None = None) -> str:
     """Render a Bodhi update object as Markdown.
 
-    Covers status and request, karma thresholds, gating, dates (ISO 8601 UTC),
+    Covers status and request, karma thresholds, gating, whether it can go stable
+    (evaluated at ``now``, default the current UTC time), dates (ISO 8601 UTC),
     builds and whether they are signed, bugs, critical path groups, the newest
     human comments and the update link. User objects are read by name only and any
     email-like text in notes, bug titles or comments is redacted.
@@ -162,6 +165,8 @@ def format_update(update: dict[str, Any]) -> str:
     if days:
         lines.append(f"- time to stable: {days}")
     lines.append(f"- gating: {describe_gating(update.get('test_gating_status'))}")
+    readiness = check_stable_readiness(update, now)
+    lines.append(f"- can it go stable?: {readiness.summary}")
     if update.get("critpath"):
         groups = ", ".join(update.get("critpath_groups") or []) or "unspecified groups"
         lines.append(f"- critical path: yes ({groups})")
@@ -169,6 +174,10 @@ def format_update(update: dict[str, Any]) -> str:
         lines.append("- critical path: no")
     if update.get("from_tag"):
         lines.append(f"- side tag: {update['from_tag']}")
+
+    if readiness.reasons:
+        lines += ["", "## Stable readiness", ""]
+        lines += [f"- {reason}" for reason in readiness.reasons]
 
     notes = _clip(update.get("notes"), MAX_NOTES_CHARS)
     if notes:
@@ -205,3 +214,84 @@ def format_update(update: dict[str, Any]) -> str:
 
     lines += ["", f"Link: {update.get('url')}"]
     return redact_emails("\n".join(lines))
+
+
+def _redact_tree(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_emails(value)
+    if isinstance(value, list):
+        return [_redact_tree(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _redact_tree(item) for key, item in value.items()}
+    return value
+
+
+def update_to_dict(update: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    """Return a trimmed, JSON-serialisable view of a Bodhi update.
+
+    Keeps the fields an agent needs to reason about the update, adds the stable
+    readiness check and converts dates to ISO 8601 UTC. Users appear by name only and
+    email-like text anywhere in the result is redacted.
+    """
+    release = update.get("release") or {}
+    human = [
+        c for c in update.get("comments") or [] if (c.get("user") or {}).get("name") != COMMENT_BOT
+    ]
+    newest = sorted(human, key=lambda c: c.get("timestamp") or "", reverse=True)[:MAX_COMMENTS]
+    result = {
+        "alias": update.get("alias"),
+        "title": update.get("title"),
+        "url": update.get("url"),
+        "release": {
+            key: release.get(key)
+            for key in (
+                "name",
+                "long_name",
+                "min_karma",
+                "critpath_min_karma",
+                "mandatory_days_in_testing",
+            )
+        },
+        "submitter": (update.get("user") or {}).get("name"),
+        "status": update.get("status"),
+        "request": update.get("request"),
+        "type": update.get("type"),
+        "severity": update.get("severity"),
+        "critpath": bool(update.get("critpath")),
+        "critpath_groups": list(update.get("critpath_groups") or []),
+        "side_tag": update.get("from_tag"),
+        "karma": update.get("karma", 0),
+        "stable_karma": update.get("stable_karma"),
+        "unstable_karma": update.get("unstable_karma"),
+        "stable_days": update.get("stable_days"),
+        "autokarma": bool(update.get("autokarma")),
+        "autotime": bool(update.get("autotime")),
+        "test_gating_status": update.get("test_gating_status"),
+        "stable_readiness": check_stable_readiness(update, now).as_dict(),
+        "dates": {
+            field: iso_utc(update.get(f"date_{field}"))
+            for field in ("submitted", "testing", "approved", "stable", "modified")
+        },
+        "builds": [
+            {"nvr": b.get("nvr"), "signed": bool(b.get("signed"))}
+            for b in update.get("builds") or []
+        ],
+        "bugs": [
+            {
+                "bug_id": b.get("bug_id"),
+                "title": b.get("title"),
+                "security": bool(b.get("security")),
+            }
+            for b in update.get("bugs") or []
+        ],
+        "comments": [
+            {
+                "timestamp": iso_utc(c.get("timestamp")),
+                "user": (c.get("user") or {}).get("name"),
+                "karma": c.get("karma", 0),
+                "text": _clip(c.get("text"), MAX_COMMENT_CHARS),
+            }
+            for c in newest
+        ],
+    }
+    return _redact_tree(result)
